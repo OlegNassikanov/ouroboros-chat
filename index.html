@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Ouroboros Chat — PoC</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  :root {
+    --bg:      #0a0a0f;
+    --surface: #13131a;
+    --border:  rgba(255,255,255,0.07);
+    --gold:    #FFE81F;
+    --blue:    #4fc3f7;
+    --text:    rgba(255,255,255,0.85);
+    --sub:     rgba(255,255,255,0.35);
+  }
+
+  body {
+    background: var(--bg);
+    font-family: -apple-system, 'Segoe UI', sans-serif;
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ── ПЛОСКИЙ ЧАТ ───────────────────────────────────────── */
+  #chat-view {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+  }
+
+  #chat-header {
+    padding: 1rem 1.4rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    display: flex; align-items: center; gap: .8rem;
+    z-index: 5;
+    flex-shrink: 0;
+  }
+  #chat-header .avatar {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: linear-gradient(135deg, #4fc3f7, #7c4dff);
+    display: flex; align-items: center; justify-content: center;
+    font-size: .8rem; font-weight: 700;
+  }
+  #chat-header .name  { font-weight: 600; font-size: .95rem; }
+  #chat-header .status { font-size: .72rem; color: var(--sub); }
+
+  #velocity-bar {
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform .1s;
+    flex-shrink: 0;
+  }
+
+  #messages {
+    flex: 1;
+    overflow-y: scroll;
+    padding: 1rem 1.2rem;
+    scroll-behavior: auto;
+  }
+  #messages::-webkit-scrollbar { width: 4px; }
+  #messages::-webkit-scrollbar-track { background: transparent; }
+  #messages::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+  .msg {
+    display: flex; gap: .7rem;
+    margin-bottom: 1.1rem;
+    animation: msgIn .25s ease both;
+  }
+  @keyframes msgIn { from { opacity:0; transform: translateY(6px); } }
+
+  .msg.mine { flex-direction: row-reverse; }
+
+  .msg-avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    flex-shrink: 0; margin-top: 2px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: .65rem; font-weight: 700;
+  }
+
+  .msg-body { max-width: 68%; }
+
+  .msg-meta {
+    font-size: .65rem; color: var(--sub);
+    margin-bottom: .25rem;
+    display: flex; gap: .5rem; align-items: baseline;
+  }
+  .msg.mine .msg-meta { flex-direction: row-reverse; }
+
+  .msg-bubble {
+    padding: .55rem .85rem;
+    border-radius: 12px;
+    font-size: .875rem; line-height: 1.55;
+    border: 1px solid var(--border);
+  }
+  .msg:not(.mine) .msg-bubble {
+    background: var(--surface);
+    border-radius: 4px 12px 12px 12px;
+  }
+  .msg.mine .msg-bubble {
+    background: linear-gradient(135deg, #1a2a4a, #1a1a3a);
+    border-color: rgba(79,195,247,0.2);
+    border-radius: 12px 4px 12px 12px;
+    text-align: right;
+  }
+
+  #chat-input {
+    padding: .8rem 1.2rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+    font-size: .78rem; color: var(--sub);
+    letter-spacing: .05em;
+  }
+
+  /* ── HINT ──────────────────────────────────────────────── */
+  #hint {
+    position: fixed; bottom: 4rem; left: 50%;
+    transform: translateX(-50%);
+    font-size: .65rem; letter-spacing: .2em;
+    color: rgba(255,232,31,0.35);
+    pointer-events: none; z-index: 20;
+    transition: opacity .5s;
+    white-space: nowrap;
+  }
+
+  /* ── CANVAS OVERLAY (уроборос) ─────────────────────────── */
+  #ring-canvas {
+    position: fixed; inset: 0;
+    pointer-events: none;
+    z-index: 30;
+    opacity: 0;
+  }
+
+  /* ── РЕЖИМ-ИНДИКАТОР ───────────────────────────────────── */
+  #mode-label {
+    position: fixed; top: 1rem; right: 1rem;
+    font-size: .6rem; letter-spacing: .3em;
+    color: rgba(255,232,31,0.5);
+    z-index: 40; pointer-events: none;
+    opacity: 0; transition: opacity .4s;
+  }
+</style>
+</head>
+<body>
+
+<!-- ── ПЛОСКИЙ ЧАТ ── -->
+<div id="chat-view">
+  <div id="chat-header">
+    <div class="avatar">AI</div>
+    <div>
+      <div class="name">Ouroboros Chat</div>
+      <div class="status">scroll fast to enter ring mode</div>
+    </div>
+  </div>
+  <div id="velocity-bar"></div>
+  <div id="messages"></div>
+  <div id="chat-input">↑ SCROLL FAST · · · БЫСТРО КРУТИ КОЛЁСИКО</div>
+</div>
+
+<div id="hint">⚡ БЫСТРЫЙ СКРОЛЛ → RING MODE</div>
+<div id="mode-label">◉ RING MODE</div>
+
+<!-- ── CANVAS для уроборос-режима ── -->
+<canvas id="ring-canvas"></canvas>
+
+<script>
+// ══════════════════════════════════════════════════════════════
+//  ДАННЫЕ — генерируем историю чата
+// ══════════════════════════════════════════════════════════════
+const USERS = [
+  { id:'a', name:'Олег',   initials:'ОЛ', color:'#4fc3f7', mine: true  },
+  { id:'b', name:'Claude', initials:'AI', color:'#7c4dff', mine: false },
+];
+
+const RAW_MSGS = [
+  [0,'b','Привет! Сегодня разбираем перспективную геометрию.'],
+  [1,'a','Отлично. Начнём с базовых формул?'],
+  [2,'b','Да. y = −√(R² − x²) — это нижняя полуокружность.'],
+  [3,'a','Понятно, то есть текст движется по дуге.'],
+  [4,'b','Именно. Камера смотрит вдоль оси Z.'],
+  [5,'a','А как считается проекция на экран?'],
+  [6,'b','scale = F / (F + worldZ), где F — focal length.'],
+  [7,'a','И этот scale применяется к размеру шрифта?'],
+  [8,'b','Да, и к прозрачности тоже. Дальше — меньше и прозрачнее.'],
+  [9,'a','Красиво. Пробуем PoC?'],
+  [10,'b','Уже пишу. Canvas 2D, ручная проекция.'],
+  [11,'a','Без Three.js?'],
+  [12,'b','Без зависимостей вообще. Чистая математика.'],
+  [13,'a','Это правильно для прототипа.'],
+  [14,'b','Прототип готов. Открывай файл.'],
+  [15,'a','Вижу. Текст улетает быстро, но эффект понятен.'],
+  [16,'b','Это радиус большой. R = H × 1.1'],
+  [17,'a','Можно уменьшить?'],
+  [18,'b','Конечно, R × 0.6 даст более плотную кривую.'],
+  [19,'a','Хорошо. Теперь идея: чат в форме кольца.'],
+  [20,'b','Уроборос. Вся история как замкнутый круг.'],
+  [21,'a','Именно. Быстрый скролл — выпадаем в ring mode.'],
+  [22,'b','Velocity detector + переход + возврат через 1 сек.'],
+  [23,'a','Точно! Вижу весь разговор сверху.'],
+  [24,'b','Пространственная память лучше линейной.'],
+  [25,'a','Делаем PoC этой механики?'],
+  [26,'b','Уже пишу. Три модуля: detector, renderer, transition.'],
+  [27,'a','Это потенциально патентуемая идея.'],
+  [28,'b','Такого нигде нет. Это новый UX-паттерн.'],
+  [29,'a','Поехали.'],
+];
+
+function timeAgo(i) {
+  const total = RAW_MSGS.length;
+  const minsAgo = (total - i) * 3;
+  if (minsAgo < 60) return `${minsAgo}м назад`;
+  return `${Math.floor(minsAgo/60)}ч назад`;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  РЕНДЕР ПЛОСКОГО ЧАТА
+// ══════════════════════════════════════════════════════════════
+const msgContainer = document.getElementById('messages');
+
+RAW_MSGS.forEach(([i, uid, text]) => {
+  const user = USERS.find(u => u.id === uid);
+  const div  = document.createElement('div');
+  div.className = 'msg' + (user.mine ? ' mine' : '');
+  div.dataset.idx = i;
+  div.innerHTML = `
+    <div class="msg-avatar" style="background:${user.color}22;color:${user.color};border:1px solid ${user.color}33">
+      ${user.initials}
+    </div>
+    <div class="msg-body">
+      <div class="msg-meta">
+        <span style="color:${user.color}">${user.name}</span>
+        <span>${timeAgo(i)}</span>
+      </div>
+      <div class="msg-bubble">${text}</div>
+    </div>`;
+  msgContainer.appendChild(div);
+});
+
+// Скролл в конец
+msgContainer.scrollTop = msgContainer.scrollHeight;
+
+// ══════════════════════════════════════════════════════════════
+//  VELOCITY DETECTOR
+//  Следим за скоростью скролла.
+//  Если за 250мс накопилось > VELOCITY_THRESHOLD — триггер.
+// ══════════════════════════════════════════════════════════════
+const VELOCITY_THRESHOLD = 1800;  // px/s
+const VELOCITY_WINDOW    = 250;   // мс
+
+let scrollEvents = [];   // [{time, delta}]
+let mode = 'flat';       // 'flat' | 'transitioning' | 'ring'
+let ringAngle  = 0;      // текущий угол обзора на кольце
+let stopTimer  = null;   // таймер возврата
+
+const vBar = document.getElementById('velocity-bar');
+
+msgContainer.addEventListener('wheel', e => {
+  if (mode === 'ring') {
+    // в ring-режиме колесо вращает кольцо
+    ringAngle += e.deltaY * 0.0015;
+    return;
+  }
+  if (mode === 'transitioning') return;
+
+  const now = performance.now();
+  scrollEvents.push({ time: now, delta: Math.abs(e.deltaY) });
+  // чистим старые
+  scrollEvents = scrollEvents.filter(ev => now - ev.time < VELOCITY_WINDOW);
+
+  const totalDelta = scrollEvents.reduce((s, ev) => s + ev.delta, 0);
+  const velocity   = totalDelta / (VELOCITY_WINDOW / 1000); // px/s
+
+  // velocity bar визуализация
+  const ratio = Math.min(velocity / VELOCITY_THRESHOLD, 1);
+  vBar.style.transform = `scaleX(${ratio})`;
+
+  if (velocity >= VELOCITY_THRESHOLD) {
+    enterRingMode();
+  }
+}, { passive: true });
+
+// ══════════════════════════════════════════════════════════════
+//  CANVAS
+// ══════════════════════════════════════════════════════════════
+const ringCanvas = document.getElementById('ring-canvas');
+const rctx       = ringCanvas.getContext('2d');
+let W, H;
+
+function resizeCanvas() {
+  W = ringCanvas.width  = window.innerWidth;
+  H = ringCanvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// ══════════════════════════════════════════════════════════════
+//  ПЕРЕХОД: flat → ring
+// ══════════════════════════════════════════════════════════════
+let canvasOpacity  = 0;
+let chatOpacity    = 1;
+let transitioning  = false;
+let transDir       = 0;  // +1 = входим, -1 = выходим
+let transProgress  = 0;  // 0..1
+
+const modeLabel = document.getElementById('mode-label');
+const chatView  = document.getElementById('chat-view');
+const hint      = document.getElementById('hint');
+
+// Вычисляем ringAngle из текущей позиции скролла
+function scrollToAngle() {
+  const el   = msgContainer;
+  const frac = el.scrollTop / (el.scrollHeight - el.clientHeight);
+  return frac * Math.PI * 2;
+}
+
+function enterRingMode() {
+  if (mode !== 'flat') return;
+  mode = 'transitioning';
+  transDir = 1;
+  ringAngle = scrollToAngle();
+  scrollEvents = [];
+  vBar.style.transform = 'scaleX(0)';
+  hint.style.opacity = '0';
+}
+
+function exitRingMode() {
+  if (mode !== 'ring') return;
+  mode = 'transitioning';
+  transDir = -1;
+}
+
+function applyTransProgress(p) {
+  // p: 0=flat, 1=ring
+  canvasOpacity = p;
+  chatOpacity   = 1 - p * 0.92;
+
+  ringCanvas.style.opacity      = canvasOpacity;
+  chatView.style.opacity        = chatOpacity;
+  chatView.style.transform      = `scale(${1 - p * 0.06})`;
+  modeLabel.style.opacity       = p > 0.7 ? (p - 0.7) / 0.3 : 0;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  RING RENDERER
+//  Сообщения расставлены по окружности.
+//  Камера сверху, смотрит вниз под небольшим углом.
+//  Видим кольцо целиком + текст сообщений.
+// ══════════════════════════════════════════════════════════════
+function renderRing(alpha) {
+  rctx.clearRect(0, 0, W, H);
+
+  if (alpha < 0.01) return;
+
+  const cx = W / 2;
+  const cy = H / 2;
+  const R  = Math.min(W, H) * 0.32;   // радиус кольца на экране
+
+  // Перспективный наклон — смотрим сверху под ~30°
+  // Проекция эллипса: ry = R * sin(tilt)
+  const TILT = 0.38;  // радиан наклона камеры от вертикали
+  const rx   = R;
+  const ry   = R * Math.sin(TILT);
+
+  const N = RAW_MSGS.length;
+
+  rctx.save();
+  rctx.globalAlpha = alpha;
+
+  // ── фон-виньетка ──
+  const bg = rctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.6);
+  bg.addColorStop(0,   'rgba(10,10,20,0.0)');
+  bg.addColorStop(0.6, 'rgba(5,5,15,0.5)');
+  bg.addColorStop(1,   'rgba(0,0,5,0.95)');
+  rctx.fillStyle = bg;
+  rctx.fillRect(0, 0, W, H);
+
+  // ── звёзды ──
+  rctx.fillStyle = 'rgba(255,255,255,0.4)';
+  for (let s = 0; s < 80; s++) {
+    const sx = ((s * 137.5) % 1) * W;
+    const sy = ((s * 97.3)  % 1) * H;
+    rctx.beginPath();
+    rctx.arc(sx, sy, 0.8, 0, Math.PI*2);
+    rctx.fill();
+  }
+
+  // ── кольцо-трек ──
+  rctx.beginPath();
+  rctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  rctx.strokeStyle = 'rgba(255,232,31,0.12)';
+  rctx.lineWidth   = 1;
+  rctx.stroke();
+
+  // ── сообщения на кольце ──
+  for (let i = 0; i < N; i++) {
+    const [idx, uid, text] = RAW_MSGS[i];
+    const user  = USERS.find(u => u.id === uid);
+
+    // Угол на кольце: i/N * 2π + смещение камеры
+    const baseAngle = (i / N) * Math.PI * 2;
+    const viewAngle = baseAngle - ringAngle;
+
+    // Позиция на эллипсе
+    const px = cx + rx * Math.cos(viewAngle);
+    const py = cy + ry * Math.sin(viewAngle);
+
+    // Глубина: sin(viewAngle) — от -1 (дальний) до +1 (ближний)
+    // В нашей проекции "ближний" = нижняя часть эллипса
+    const depth  = Math.sin(viewAngle);               // -1..+1
+    const scale  = 0.5 + (depth + 1) * 0.3;           // 0.5..1.1
+    const bright = 0.25 + (depth + 1) * 0.37;         // 0.25..0.99
+
+    // ── узел ──
+    rctx.beginPath();
+    rctx.arc(px, py, 4 * scale, 0, Math.PI * 2);
+    rctx.fillStyle = user.color + Math.round(bright * 255).toString(16).padStart(2,'0');
+    rctx.fill();
+
+    // ── текст (только для "ближней" половины кольца) ──
+    if (depth > -0.15) {
+      const maxLen   = 28;
+      const snippet  = text.length > maxLen ? text.slice(0, maxLen) + '…' : text;
+      const fontSize = Math.round(9 * scale);
+      if (fontSize < 6) continue;
+
+      rctx.font        = `${fontSize}px -apple-system, sans-serif`;
+      rctx.fillStyle   = `rgba(255,255,255,${Math.min(0.9, bright)})`;
+      rctx.textAlign   = 'center';
+      rctx.textBaseline = 'middle';
+
+      // Текст чуть выше/ниже узла в зависимости от половины кольца
+      const labelOff = depth > 0 ? -(10 * scale) : (10 * scale);
+      rctx.fillText(snippet, px, py + labelOff);
+
+      // Имя автора
+      rctx.font      = `bold ${Math.round(7 * scale)}px monospace`;
+      rctx.fillStyle = user.color + Math.round(bright * 0.8 * 255).toString(16).padStart(2,'0');
+      rctx.fillText(user.name, px, py + labelOff - fontSize - 2);
+    }
+  }
+
+  // ── "ТЫ ЗДЕСЬ" маркер — текущая позиция чата ──
+  const curFrac  = msgContainer.scrollTop / (msgContainer.scrollHeight - msgContainer.clientHeight);
+  const curAngle = curFrac * Math.PI * 2 - ringAngle;
+  const markerX  = cx + rx * Math.cos(curAngle);
+  const markerY  = cy + ry * Math.sin(curAngle);
+
+  rctx.beginPath();
+  rctx.arc(markerX, markerY, 7, 0, Math.PI * 2);
+  rctx.fillStyle   = 'rgba(255,232,31,0.9)';
+  rctx.fill();
+  rctx.font        = 'bold 9px monospace';
+  rctx.fillStyle   = '#000';
+  rctx.textAlign   = 'center';
+  rctx.textBaseline = 'middle';
+  rctx.fillText('●', markerX, markerY);
+
+  // ── подпись снизу ──
+  rctx.font      = '10px monospace';
+  rctx.fillStyle = 'rgba(255,232,31,0.3)';
+  rctx.textAlign = 'center';
+  rctx.fillText('SCROLL · вращать кольцо   |   СТОП 1с · вернуться', cx, H - 24);
+
+  rctx.restore();
+}
+
+// ══════════════════════════════════════════════════════════════
+//  ГЛАВНЫЙ LOOP
+// ══════════════════════════════════════════════════════════════
+const TRANS_SPEED = 0.045;  // скорость перехода (0..1 за кадр)
+
+let lastScrollVel = 0;
+let ringIdleTime  = 0;
+let lastTS        = 0;
+
+function loop(ts) {
+  const dt = Math.min(ts - lastTS, 50);
+  lastTS = ts;
+
+  // ── transition анимация ──
+  if (mode === 'transitioning') {
+    transProgress += transDir * TRANS_SPEED;
+    transProgress  = Math.max(0, Math.min(1, transProgress));
+    applyTransProgress(transProgress);
+
+    if (transDir === 1 && transProgress >= 1) {
+      mode = 'ring';
+      ringIdleTime = 0;
+    }
+    if (transDir === -1 && transProgress <= 0) {
+      mode = 'flat';
+      chatView.style.opacity   = '1';
+      chatView.style.transform = 'scale(1)';
+      ringCanvas.style.opacity = '0';
+      hint.style.opacity       = '1';
+      modeLabel.style.opacity  = '0';
+      // синхронизируем скролл с ringAngle
+      const frac = ((ringAngle % (Math.PI*2)) + Math.PI*2) % (Math.PI*2) / (Math.PI*2);
+      msgContainer.scrollTop = frac * (msgContainer.scrollHeight - msgContainer.clientHeight);
+    }
+  }
+
+  // ── ring mode: отслеживаем idle ──
+  if (mode === 'ring') {
+    // Если колесо не крутили — увеличиваем idle
+    // (wheel event сбрасывает счётчик)
+    ringIdleTime += dt;
+    if (ringIdleTime > 1000) {
+      exitRingMode();
+    }
+  }
+
+  // ── рендер кольца ──
+  renderRing(transProgress);
+
+  requestAnimationFrame(loop);
+}
+
+// Сброс idle при скролле в ring-режиме
+msgContainer.addEventListener('wheel', () => { ringIdleTime = 0; }, { passive: true });
+window.addEventListener('wheel', () => {
+  if (mode === 'ring') ringIdleTime = 0;
+}, { passive: true });
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
