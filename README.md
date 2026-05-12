@@ -6,10 +6,10 @@ Scroll fast → the flat chat transforms into a **3D ring** showing your entire 
 
 ## ✨ Demo
 
-**[▶ Live Demo](https://OlegNassikanov/ouroboros-chat.github.io/ouroboros-chat/)**
+**[▶ Live Demo](https://olegnassikanov.github.io/ouroboros-chat/)**
 
-![Ouroboros Chat Preview](assets/preview.gif)
 
+![Demo Preview](VID_20260512_170234.gif)
 ---
 
 ## 💡 The Idea
