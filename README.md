@@ -110,7 +110,7 @@ Integration as a module is coming in `v0.2`.
 - [x] Ring renderer with perspective projection
 - [x] Smooth flat ↔ ring transition
 - [x] Position sync on return
-- [ ] Touch / mobile support
+- [x] Touch / mobile support
 - [ ] Configurable threshold and ring size
 - [ ] npm package
 - [ ] React / Vue component
