@@ -286,6 +286,54 @@ msgContainer.addEventListener('wheel', e => {
 }, { passive: true });
 
 // ══════════════════════════════════════════════════════════════
+//  TOUCH SUPPORT
+//  Та же логика что и wheel, но источник — touchmove.
+//  velocity = суммарный |ΔY| за VELOCITY_WINDOW мс.
+//  Три быстрых свайпа естественно дают velocity > порога.
+// ══════════════════════════════════════════════════════════════
+let touchLastY  = 0;
+let touchStartY = 0;
+
+window.addEventListener('touchstart', e => {
+  touchLastY  = e.touches[0].clientY;
+  touchStartY = e.touches[0].clientY;
+}, { passive: true });
+
+window.addEventListener('touchmove', e => {
+  const now      = performance.now();
+  const currentY = e.touches[0].clientY;
+  const deltaY   = Math.abs(currentY - touchLastY);
+  touchLastY     = currentY;
+
+  // Ring mode: свайп вращает кольцо
+  if (mode === 'ring') {
+    const dy    = touchStartY - currentY;
+    ringAngle  += dy * 0.003;
+    touchStartY = currentY;
+    ringIdleTime = 0;
+    return;
+  }
+
+  if (mode === 'transitioning') return;
+
+  // Flat mode: кормим тот же velocity accumulator
+  scrollEvents.push({ time: now, delta: deltaY });
+  scrollEvents = scrollEvents.filter(ev => now - ev.time < VELOCITY_WINDOW);
+
+  const totalDelta = scrollEvents.reduce((s, ev) => s + ev.delta, 0);
+  const velocity   = totalDelta / (VELOCITY_WINDOW / 1000);
+
+  const ratio = Math.min(velocity / VELOCITY_THRESHOLD, 1);
+  vBar.style.transform = `scaleX(${ratio})`;
+
+  if (velocity >= VELOCITY_THRESHOLD) enterRingMode();
+}, { passive: true });
+
+window.addEventListener('touchend', () => {
+  vBar.style.transform = 'scaleX(0)';
+}, { passive: true });
+
+// ══════════════════════════════════════════════════════════════
 //  CANVAS
 // ══════════════════════════════════════════════════════════════
 const ringCanvas = document.getElementById('ring-canvas');
